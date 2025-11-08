@@ -1,0 +1,181 @@
+import csv
+from dataclasses import dataclass
+from enum import Enum
+from typing import Optional
+
+
+class TipoLocacao(Enum):
+    APARTAMENTO = "Apartamento"
+    CASA = "Casa"
+    ESTUDIO = "Estúdio"
+
+
+@dataclass
+class OpcaoLocacao:
+    tipo: TipoLocacao
+    quartos: int = 1  # para estudio pode ficar 0 ou 1 (mas regras tratadas depois)
+    vaga_garagem: int = 0  # número de vagas solicitadas (0 = nenhuma)
+    possui_criancas: Optional[bool] = None  # None = não informado
+
+
+class Orçamento:
+    VALORES_BASE = {
+        TipoLocacao.APARTAMENTO: 700.0,
+        TipoLocacao.CASA: 900.0,
+        TipoLocacao.ESTUDIO: 1200.0,
+    }
+    VALOR_CONTRATO = 2000.0
+    MAX_PARCELAS_CONTRATO = 5
+
+    def __init__(self, op: OpcaoLocacao, parcelas_contrato: int = 1):
+        self.op = op
+        self.parcelas_contrato = max(1, min(parcelas_contrato, self.MAX_PARCELAS_CONTRATO))
+        self.base = self.VALORES_BASE[self.op.tipo]
+
+    def calcular_aluguel_mensal(self) -> float:
+        """Calcula só o valor do aluguel mensal (sem parcela do contrato)."""
+        valor = self.base
+
+        # Acrescentos por número de quartos
+        if self.op.tipo == TipoLocacao.APARTAMENTO:
+            # regra: 1 quarto = base 2 quartos = +200
+            if self.op.quartos >= 2:
+                valor += 200.0
+        elif self.op.tipo == TipoLocacao.CASA:
+            if self.op.quartos >= 2:
+                valor += 250.0
+        elif self.op.tipo == TipoLocacao.ESTUDIO:
+            # estúdio não tem "quartos" da mesma forma mantemos base
+            pass
+
+        # Vagas de garagem / estacionamento
+        if self.op.tipo in (TipoLocacao.APARTAMENTO, TipoLocacao.CASA):
+            # para casas e aptos: cada vaga adiciona R$300,00
+            if self.op.vaga_garagem > 0:
+                valor += 300.0 * self.op.vaga_garagem
+        elif self.op.tipo == TipoLocacao.ESTUDIO:
+            # para estúdio: valor R$250,00 com 2 vagas vagas adicionais R$60 cada
+            if self.op.vaga_garagem >= 2:
+                # cobrir primeiro pacote de 2 vagas por 250
+                valor += 250.0
+                vagas_restantes = self.op.vaga_garagem - 2
+                if vagas_restantes > 0:
+                    valor += 60.0 * vagas_restantes
+            elif self.op.vaga_garagem == 1:
+                
+                valor += 250.0
+
+        # Desconto de 5% para apartamentos sem crianças
+        if self.op.tipo == TipoLocacao.APARTAMENTO and self.op.possui_criancas is not None:
+            if self.op.possui_criancas is False:
+                valor *= 0.95  # desconto de 5%
+
+        return round(valor, 2)
+
+    def parcela_contrato_mensal(self) -> float:
+        return round(self.VALOR_CONTRATO / self.parcelas_contrato, 2)
+
+    def total_mensal_com_contrato(self) -> float:
+        return round(self.calcular_aluguel_mensal() + self.parcela_contrato_mensal(), 2)
+
+    def gerar_csv_12_meses(self, nome_arquivo: str):
+        """Gera um CSV com 12 linhas (meses) detalhando o orçamento mensal."""
+        header = [
+            "mes",
+            "tipo",
+            "quartos",
+            "vagas",
+            "aluguel_mensal",
+            "parcela_contrato_mensal",
+            "total_mensal"
+        ]
+        aluguel_mensal = self.calcular_aluguel_mensal()
+        parcela_contrato = self.parcela_contrato_mensal()
+        total = self.total_mensal_com_contrato()
+
+        with open(nome_arquivo, mode="w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+            for m in range(1, 13):
+                writer.writerow([
+                    m,
+                    self.op.tipo.value,
+                    self.op.quartos,
+                    self.op.vaga_garagem,
+                    f"{aluguel_mensal:.2f}",
+                    f"{parcela_contrato:.2f}",
+                    f"{total:.2f}"
+                ])
+        return nome_arquivo
+
+
+def exemplo_interativo():
+    print("=== Gerador de Orçamento R.M. ===")
+    print("Tipos: 1) Apartamento  2) Casa  3) Estúdio")
+    tipo_in = input("Escolha o tipo (1/2/3): ").strip()
+    tipo_map = {"1": TipoLocacao.APARTAMENTO, "2": TipoLocacao.CASA, "3": TipoLocacao.ESTUDIO}
+    tipo = tipo_map.get(tipo_in, TipoLocacao.APARTAMENTO)
+
+    quartos = 1
+    if tipo != TipoLocacao.ESTUDIO:
+        q = input("Quantidade de quartos (1 ou 2): ").strip()
+        try:
+            quartos = int(q)
+            if quartos < 1:
+                quartos = 1
+        except:
+            quartos = 1
+    else:
+        q = input("Quantas vagas de estacionamento deseja para o estúdio? (0,1,2,...): ").strip()
+        try:
+            vagas = int(q)
+        except:
+            vagas = 0
+        quartos = 0  # para estúdio e como 0
+
+    if tipo in (TipoLocacao.APARTAMENTO, TipoLocacao.CASA):
+        vagas_input = input("Número de vagas de garagem desejadas (0,1,...): ").strip()
+        try:
+            vagas = int(vagas_input)
+            if vagas < 0:
+                vagas = 0
+        except:
+            vagas = 0
+
+    possui_criancas = None
+    if tipo == TipoLocacao.APARTAMENTO:
+        resp = input("Possui crianças? (s/n/enter para não informar): ").strip().lower()
+        if resp == "s":
+            possui_criancas = True
+        elif resp == "n":
+            possui_criancas = False
+
+    parcelas = input(f"Em quantas parcelas deseja dividir o contrato (1 a {Orçamento.MAX_PARCELAS_CONTRATO})? ").strip()
+    try:
+        parcelas = int(parcelas)
+    except:
+        parcelas = 1
+    parcelas = max(1, min(parcelas, Orçamento.MAX_PARCELAS_CONTRATO))
+
+    op = OpcaoLocacao(tipo=tipo, quartos=quartos, vaga_garagem=vagas, possui_criancas=possui_criancas)
+    orc = Orçamento(op, parcelas)
+
+    print("\n--- Resultado do Orçamento ---")
+    print(f"Tipo: {op.tipo.value}")
+    print(f"Quartos: {op.quartos}")
+    print(f"Vagas: {op.vaga_garagem}")
+    print(f"Aluguel mensal (sem contrato): R$ {orc.calcular_aluguel_mensal():.2f}")
+    print(f"Parcelas do contrato (R$ {Orçamento.VALOR_CONTRATO:.2f}) em {orc.parcelas_contrato}x => R$ {orc.parcela_contrato_mensal():.2f} / mês")
+    print(f"Total mensal (aluguel + parcela contrato): R$ {orc.total_mensal_com_contrato():.2f}")
+
+    salvar = input("Deseja gerar arquivo CSV com as 12 parcelas do orçamento? (s/n): ").strip().lower()
+    if salvar == "s":
+        nome = input("Nome do arquivo (ex: orcamento_cliente.csv): ").strip()
+        if not nome:
+            nome = "orcamento.csv"
+        arquivo = orc.gerar_csv_12_meses(nome)
+        print(f"Arquivo gerado: {arquivo}")
+
+
+if __name__ == "__main__":
+    exemplo_interativo()
